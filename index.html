@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard Kinerja Penjualan Furniture</title>
+
+<script>
+/* ==================================================================
+   PENGATURAN: hanya bagian ini yang perlu Anda ubah
+   ================================================================== */
+var PENGATURAN = {
+
+  // Tempel link "Publikasikan ke web" sheet penjualan furniture di antara tanda kutip.
+  // Link berakhiran pub?...output=csv maupun pubhtml sama-sama bisa dipakai.
+  // Selama masih kosong, dashboard menampilkan data contoh.
+  SHEET_URL: '',
+
+  // Seberapa sering dashboard mengecek data baru, dalam detik.
+  PERBARUI_TIAP_DETIK: 60,
+
+  // Nama kolom di baris judul sheet. Huruf besar/kecil, spasi, dan tanda baca tidak berpengaruh.
+  KOLOM: {
+    bulan:     'Bulan',
+    kategori:  'Kategori Produk',
+    provinsi:  'Provinsi Pelanggan',
+    kota:      'Kota/Kab Pelanggan',
+    jasa:      'Jasa Pengiriman',
+    penjualan: 'Total Penjualan',
+    laba:      'Laba Kotor',
+    order:     'Jumlah Order'
+  },
+
+  // Dasar persentase chart Jasa Pengiriman: 'penjualan' atau 'order'.
+  DASAR_JASA_PENGIRIMAN: 'penjualan'
+};
+</script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap">
+
+<style>
+:root {
+  color-scheme: light;
+  --latar: #faf3e8;        /* latar halaman */
+  --panel: #fffdf9;        /* kartu dan chart */
+  --tepi: #eadcc6;         /* garis tepi panel */
+  --kisi: #f1e7d8;         /* garis bantu chart */
+  --sumbu: #cbb695;        /* garis dasar chart */
+  --tinta: #33231a;        /* teks utama */
+  --tinta2: #735e4d;       /* teks pendukung */
+  --jati: #ac5d0d;         /* warna Total Penjualan */
+  --rotan: #f5e7d1;        /* panel slicer */
+  --kayu: #d9b98c;         /* rangka laci bulan */
+  --huruf: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--latar); }
+body { overflow: hidden; color: var(--tinta); font: 500 13px/1.35 var(--huruf); text-rendering: geometricPrecision; }
+button, input { font: inherit; color: inherit; }
+h1, h2, p, figure, ul { margin: 0; padding: 0; }
+:focus-visible { outline: 2px solid var(--tinta); outline-offset: 2px; }
+
+/* Panggung 16:9 berukuran tetap, lalu diskalakan utuh mengikuti ukuran embed.
+   Karena itu susunannya selalu sama dan tidak pernah bertumpuk atau terpotong. */
+#panggung {
+  position: absolute; left: 0; top: 0; width: 1280px; height: 720px; transform-origin: 0 0;
+  display: grid; padding: 16px; gap: 12px 16px;
+  grid-template: 46px 92px minmax(0, 1fr) / 212px minmax(0, 1fr);
+  grid-template-areas: "sisi kepala" "sisi kartu" "sisi grafik";
+}
+
+/* Judul */
+#kepala { grid-area: kepala; display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; min-width: 0; }
+h1 { font-size: 24px; line-height: 28px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; }
+#cakupan { color: var(--tinta2); line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 660px; }
+#status { flex: none; max-width: 320px; padding-top: 5px; text-align: right; font-size: 12.5px; line-height: 17px; color: var(--tinta2); }
+#status b { font-weight: 700; color: var(--tinta); }
+#status .titik { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #4f8a3c; }
+#status.gagal .titik { background: #c0392b; }
+#status.contoh { padding: 6px 12px; border-radius: 6px; background: #ffe3a6; color: #4a3206; text-align: left; }
+#status.contoh b { color: #4a3206; }
+#catatan { display: block; color: #9a3412; }
+
+/* Slicer */
+#sisi { grid-area: sisi; display: flex; flex-direction: column; gap: 18px; min-height: 0; padding: 14px; border-radius: 12px; background: var(--rotan); }
+.slicer { display: flex; flex-direction: column; gap: 8px; }
+.slicer.kota { flex: 1; min-height: 0; }
+.slicer header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.slicer h2 { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.semua { padding: 2px 0; border: 0; background: none; font-size: 12.5px; font-weight: 600; color: #8a4706; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.semua:disabled { color: var(--tinta2); text-decoration: none; cursor: default; }
+
+/* Bulan: enam laci lemari, klik untuk membuka */
+.lemari { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 5px; border-radius: 7px; background: var(--kayu); }
+.lemari.banyak { grid-template-columns: repeat(3, 1fr); }
+.laci { position: relative; height: 44px; padding: 0 4px 10px; border: 0; border-radius: 3px; background: #fffaf1; font-size: 14px; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+.laci::after { content: ""; position: absolute; left: 50%; bottom: 9px; width: 18px; height: 3px; margin-left: -9px; border-radius: 2px; background: #b98d55; }
+.laci:hover { background: #fff1da; }
+.laci.sepi { color: #b09a84; }
+.laci.sepi::after { opacity: .4; }
+.laci[aria-pressed="true"] { background: var(--jati); color: #fff; }
+.laci[aria-pressed="true"]::after { background: #f7d7a8; }
+
+#cariKota { width: 100%; height: 32px; padding: 0 10px; border: 1px solid #dcc39d; border-radius: 6px; background: var(--panel); }
+#cariKota::placeholder { color: var(--tinta2); opacity: 1; }
+#daftarKota { flex: 1; min-height: 0; margin: 0 -8px 0 -6px; padding-bottom: 14px; overflow-y: auto; list-style: none; -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); scrollbar-width: thin; scrollbar-color: #cfae7e transparent; }
+#daftarKota label { display: flex; align-items: flex-start; gap: 8px; padding: 5px 6px; border-radius: 5px; line-height: 17px; cursor: pointer; }
+#daftarKota label:hover { background: rgba(172, 93, 13, .12); }
+#daftarKota input { flex: none; width: 15px; height: 15px; margin: 1px 0 0; accent-color: var(--jati); cursor: pointer; }
+#daftarKota .sepi { color: #a58f79; }
+#daftarKota .dipilih { font-weight: 700; }
+#daftarKota .kosong { padding: 6px; color: var(--tinta2); }
+
+/* Scorecard */
+#kartu { grid-area: kartu; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.kartu { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 18px; border: 1px solid var(--tepi); border-radius: 10px; background: var(--panel); }
+.kartu .nama { font-size: 14px; font-weight: 600; line-height: 18px; color: var(--tinta2); }
+.kartu .nilai { font-size: 30px; font-weight: 800; line-height: 1.2; letter-spacing: -.015em; white-space: nowrap; }
+.kartu.utama { border-color: var(--jati); background: var(--jati); color: #fff; }
+.kartu.utama .nama { color: #ffefd9; }
+
+/* Chart */
+#grafik { grid-area: grafik; display: grid; grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); gap: 12px; min-height: 0; }
+.grafik { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; padding: 13px 18px 12px; border: 1px solid var(--tepi); border-radius: 10px; background: var(--panel); }
+.grafik figcaption { font-size: 15px; font-weight: 700; line-height: 20px; }
+.isi { position: relative; flex: 1; min-height: 0; }
+.isi svg { display: block; position: absolute; left: 0; top: 0; overflow: visible; }
+.isi text { font-family: var(--huruf); fill: var(--tinta); }
+.isi .kecil { font-size: 12px; font-weight: 500; fill: var(--tinta2); }
+.isi .label { font-weight: 700; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+.isi .dalam { stroke: none; }
+.isi [data-i], .isi [data-l] { transition: opacity .15s; }
+.isi .redup { opacity: .35; }
+.legenda { position: absolute; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; list-style: none; font-size: 13px; line-height: 1.25; }
+.legenda li { display: grid; grid-template-columns: 11px var(--lebarNama) 44px; gap: 0 8px; padding: .22em 0; }
+.legenda i { width: 11px; height: 11px; margin-top: .16em; border-radius: 3px; }
+.legenda span { overflow-wrap: anywhere; }
+.legenda b { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.nihil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--tinta2); }
+
+/* Keterangan saat kursor diarahkan ke chart */
+#tip { position: absolute; z-index: 9; left: 0; top: 0; max-width: 260px; padding: 8px 11px; border-radius: 6px; background: #33231a; color: #f6e8d6; font-size: 12.5px; line-height: 17px; pointer-events: none; visibility: hidden; }
+#tip b { display: block; font-size: 14px; line-height: 19px; color: #fff; white-space: nowrap; }
+
+/* Pesan jika data belum bisa ditampilkan */
+#pesan { grid-row: 2 / 4; grid-column: 2; z-index: 5; display: flex; align-items: center; justify-content: center; background: var(--latar); }
+#pesan[hidden] { display: none; }
+.berpesan .slicer, .berpesan #kartu, .berpesan #grafik { visibility: hidden; }
+#pesan div { max-width: 560px; padding: 26px 30px; border: 1px solid var(--tepi); border-radius: 10px; background: var(--panel); }
+#pesan h2 { margin-bottom: 8px; font-size: 18px; font-weight: 700; }
+#pesan p { font-size: 14px; line-height: 21px; color: var(--tinta2); }
+
+/* Layar HP: 16:9 terlalu kecil untuk dibaca, jadi isi disusun ke bawah */
+.hp body { overflow: auto; }
+.hp #panggung { position: relative; width: auto; height: auto; display: flex; flex-direction: column; padding: 14px; transform: none !important; }
+.hp #kepala { flex-direction: column; gap: 6px; }
+.hp h1 { font-size: 21px; white-space: normal; }
+.hp #cakupan { white-space: normal; }
+.hp #status { max-width: none; padding-top: 0; text-align: left; }
+.hp #status.contoh { padding: 6px 12px; }
+.hp .lemari { grid-template-columns: repeat(3, 1fr); }
+.hp #daftarKota { flex: none; height: 176px; }
+.hp #kartu, .hp #grafik { display: flex; flex-direction: column; }
+.hp .kartu { padding: 14px 16px; }
+.hp .isi { flex: none; height: 220px; }
+.hp .isi.lingkar { height: auto; padding-top: 208px; }
+.hp .legenda { position: static; }
+.hp .legenda li { grid-template-columns: 11px minmax(0, 1fr) auto; }
+.hp #pesan { order: 1; padding: 10px 0; }
+.hp .berpesan #sisi, .hp .berpesan #kartu, .hp .berpesan #grafik { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .isi [data-i], .isi [data-l] { transition: none; } }
+</style>
+</head>
+
+<body>
+<div id="panggung">
+
+  <header id="kepala">
+    <div>
+      <h1>Dashboard Kinerja Penjualan Furniture</h1>
+      <p id="cakupan" aria-live="polite"></p>
+    </div>
+    <div id="status" role="status"></div>
+  </header>
+
+  <aside id="sisi" aria-label="Slicer">
+    <section class="slicer">
+      <header><h2>Bulan</h2><button type="button" class="semua" id="semuaBulan" aria-label="Tampilkan semua bulan">Semua</button></header>
+      <div class="lemari" id="lemari"></div>
+    </section>
+    <section class="slicer kota">
+      <header><h2>Kota/Kab Pelanggan</h2><button type="button" class="semua" id="semuaKota" aria-label="Tampilkan semua kota/kab">Semua</button></header>
+      <input type="search" id="cariKota" placeholder="Cari kota/kab" aria-label="Cari kota/kab" autocomplete="off">
+      <ul id="daftarKota"></ul>
+    </section>
+  </aside>
+
+  <section id="kartu" aria-label="Ringkasan">
+    <div class="kartu utama"><div class="nama">Total Penjualan</div><div class="nilai" id="nilaiPenjualan"></div></div>
+    <div class="kartu"><div class="nama">Total Laba Kotor</div><div class="nilai" id="nilaiLaba"></div></div>
+    <div class="kartu"><div class="nama">Jumlah Order</div><div class="nilai" id="nilaiOrder"></div></div>
+  </section>
+
+  <section id="grafik" aria-label="Chart">
+    <figure class="grafik"><figcaption>Total Penjualan Setiap Bulan</figcaption><div class="isi" id="gBulan"></div></figure>
+    <figure class="grafik"><figcaption>Top 3 Kategori Produk Terlaris</figcaption><div class="isi" id="gKategori"></div></figure>
+    <figure class="grafik"><figcaption>Penjualan Sesuai Provinsi Pelanggan</figcaption><div class="isi lingkar" id="gProvinsi"></div></figure>
+    <figure class="grafik"><figcaption>Jasa Pengiriman Paling Banyak Dipilih Pelanggan</figcaption><div class="isi lingkar" id="gJasa"></div></figure>
+  </section>
+
+  <section id="pesan" role="alert" hidden><div><h2></h2><p></p></div></section>
+  <div id="tip"></div>
+</div>
+
+<script>
+(function () {
+'use strict';
+const P = PENGATURAN;
+const $ = id => document.getElementById(id);
+
+/* ------------------------------------------------------------------
+   1. MEMBACA ANGKA
+   ------------------------------------------------------------------ */
+
+// "Rp 231,432,851,810" menjadi 231432851810
+function parseNum(nilai) {
+  if (typeof nilai === 'number') return Number.isFinite(nilai) ? nilai : 0;
+  const bersih = String(nilai == null ? '' : nilai)
+    .replace(/rp\.?|\s/gi, '')          // 1. hilangkan "Rp" dan semua spasi
+    .replace(/,/g, '')                  // 2. hapus semua koma pemisah ribuan
+    .replace(/^\((.*)\)$/, '-$1');      //    (1,234) dalam format akuntansi berarti -1234
+  const angka = parseFloat(bersih);     // 3. ubah menjadi tipe data angka
+  return Number.isFinite(angka) ? angka : 0;
+}
+
+// Menandai isi sel yang bukan angka gaya US/UK, misalnya "#REF!" atau "1.234.567".
+// Sel seperti ini dilaporkan di dashboard supaya total tidak salah diam-diam.
+function perluDicek(nilai) {
+  const s = String(nilai == null ? '' : nilai).replace(/rp\.?|\s/gi, '').replace(/^\((.*)\)$/, '-$1');
+  if (s === '' || s === '-') return false;
+  const gayaUS = /^-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(s);
+  const titikRibuan = /^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s);
+  return !gayaUS || titikRibuan;
+}
+
+// Penjumlahan memakai bilangan bulat (per sen) agar bebas galat desimal sampai ribuan triliun.
+const keSen = teks => Math.round(parseNum(teks) * 100);
+
+/* ------------------------------------------------------------------
+   2. FORMAT TAMPILAN (INDONESIA)
+   ------------------------------------------------------------------ */
+const titik = n => String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const bulat = n => (Math.round(n) < 0 ? '-' : '') + titik(n);
+const rupiah = n => (Math.round(n) < 0 ? '-' : '') + 'Rp\u00a0' + titik(n);
+
+// Angka ringkas: rb = ribu, jt = juta, M = miliar, T = triliun.
+// Label data memakai satu desimal (38,0 M); angka sumbu dipangkas (40 M).
+function ringkas(n, desimal, pangkas) {
+  const satuan = [[1, ''], [1e3, '\u00a0rb'], [1e6, '\u00a0jt'], [1e9, '\u00a0M'], [1e12, '\u00a0T']];
+  const dalam = i => (Math.abs(n) / satuan[i][0]).toFixed(i ? desimal : 0);
+  let i = 0;
+  while (i < 4 && dalam(i) >= 1000) i++;
+  const v = pangkas ? String(+dalam(i)) : dalam(i), [utuh, pecahan] = v.split('.');
+  return (n < 0 && +v ? '-' : '') + titik(+utuh) + (pecahan ? ',' + pecahan : '') + satuan[i][1];
+}
+
+function persen(p) {
+  if (p > 0 && p < 0.0005) return '<0,1%';
+  const s = (p * 100).toFixed(1).replace('.', ',');
+  return (s === '100,0' ? '100' : s) + '%';
+}
+
+/* ------------------------------------------------------------------
+   3. MEMBACA SHEET
+   ------------------------------------------------------------------ */
+const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const AWALAN_BULAN = { jan: 1, feb: 2, peb: 2, mar: 3, apr: 4, mei: 5, may: 5, jun: 6, jul: 7, agu: 8, ags: 8, agt: 8, aug: 8, sep: 9, okt: 10, oct: 10, nov: 11, nop: 11, des: 12, dec: 12 };
+const DIMENSI = ['bulan', 'kategori', 'provinsi', 'kota', 'jasa'];
+
+class Masalah extends Error { constructor(judul, isi) { super(judul); this.isi = isi; } }
+
+const rapi = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+const polos = s => rapi(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function parseCSV(teks) {
+  const tabel = [];
+  let baris = [], sel = '', kutip = false;
+  for (let i = teks.charCodeAt(0) === 0xFEFF ? 1 : 0; i < teks.length; i++) {
+    const c = teks[i];
+    if (kutip) {
+      if (c !== '"') sel += c;
+      else if (teks[i + 1] === '"') { sel += '"'; i++; }
+      else kutip = false;
+    }
+    else if (c === '"') kutip = true;
+    else if (c === ',') { baris.push(sel); sel = ''; }
+    else if (c === '\n') { baris.push(sel); tabel.push(baris); baris = []; sel = ''; }
+    else if (c !== '\r') sel += c;
+  }
+  if (sel || baris.length) { baris.push(sel); tabel.push(baris); }
+  return tabel;
+}
+
+// Mengenali Jan, Januari, January, "Jan 2026", 1, 01-2026, dan 2026-01-15.
+// Tanggal seperti 1/2/2026 tidak ditebak karena bisa berarti Januari atau Februari.
+function nomorBulan(teks) {
+  const t = teks.toLowerCase();
+  for (const kata of t.match(/[a-z]{3,}/g) || []) {
+    const n = AWALAN_BULAN[kata.slice(0, 3)];
+    if (n) return n;
+  }
+  const a = (t.match(/\d+/g) || []).map(Number);
+  const n = a.length === 1 || a.length === 2 && a[1] > 31 ? a[0] : a[0] > 31 ? a[1] : 0;
+  return n >= 1 && n <= 12 ? n : 0;
+}
+
+function olah(teks) {
+  if (/^\s*<(!doctype|html)/i.test(teks)) throw TIDAK_TERBUKA();
+  const tabel = parseCSV(teks);
+
+  // Cari baris judul di 20 baris pertama
+  const kolom = Object.keys(P.KOLOM);
+  let letak = {}, judul = -1;
+  tabel.slice(0, 20).forEach((baris, i) => {
+    const kepala = baris.map(polos), l = {};
+    for (const k of kolom) { const j = kepala.indexOf(polos(P.KOLOM[k])); if (j >= 0) l[k] = j; }
+    if (Object.keys(l).length > Object.keys(letak).length) { letak = l; judul = i; }
+  });
+  const hilang = kolom.filter(k => !(k in letak)).map(k => P.KOLOM[k]);
+  if (hilang.length === kolom.length) throw new Masalah('Ini bukan sheet data penjualan',
+    'Tidak satu pun kolom yang dibutuhkan ada di sheet yang terhubung: ' + hilang.join(', ') + '. Ganti SHEET_URL dengan link sheet penjualan furniture.');
+  if (hilang.length) throw new Masalah('Kolom tidak ditemukan',
+    'Sheet yang terhubung tidak memiliki kolom: ' + hilang.join(', ') + '. Samakan nama kolomnya di sheet atau di bagian PENGATURAN.');
+
+  const hasil = { baris: [], nama: {}, dicek: [] };
+  for (const d of DIMENSI) hasil.nama[d] = new Map();
+
+  for (let i = judul + 1; i < tabel.length; i++) {
+    const sel = tabel[i], ambil = k => rapi(sel[letak[k]]);
+    const isi = DIMENSI.map(ambil);
+    // Lewati baris kosong dan baris total supaya tidak terhitung dua kali
+    if (isi.every(t => !t) || isi.some(t => /^(sub ?total|(grand )?total|total keseluruhan|jumlah( total)?):?$/i.test(t))) continue;
+
+    const b = {};
+    DIMENSI.forEach((d, n) => {
+      let nama = isi[n] || '(Kosong)', kunci = nama.toLowerCase();
+      if (d === 'bulan') { const m = nomorBulan(isi[n]); if (m) { nama = BULAN[m - 1]; kunci = String(m).padStart(2, '0'); } }
+      if (!hasil.nama[d].has(kunci)) hasil.nama[d].set(kunci, nama);
+      b[d] = kunci;
+    });
+    for (const k of ['penjualan', 'laba', 'order']) {
+      const mentah = sel[letak[k]];
+      if (perluDicek(mentah)) hasil.dicek.push('baris ' + (i + 1) + ', ' + P.KOLOM[k]);
+      b[k] = keSen(mentah);
+    }
+    hasil.baris.push(b);
+  }
+  if (!hasil.baris.length) throw new Masalah('Sheet belum berisi data', 'Judul kolom sudah benar, tetapi belum ada baris data di bawahnya.');
+
+  // Jan sampai Jun selalu tampil berurutan; bulan lain menyusul jika ada di sheet
+  if (hasil.nama.bulan.size > 13) throw new Masalah('Isi kolom Bulan belum bisa dibaca',
+    'Isi kolom ' + P.KOLOM.bulan + ' dengan nama bulan, misalnya Jan, Feb, atau Januari.');
+  BULAN.slice(0, 6).forEach((n, i) => hasil.nama.bulan.set('0' + (i + 1), n));
+  hasil.nama.bulan = new Map([...hasil.nama.bulan].sort((a, b) => a[0] < b[0] ? -1 : 1));
+  hasil.nama.kota = new Map([...hasil.nama.kota].sort((a, b) => a[1].localeCompare(b[1], 'id', { numeric: true })));
+  return hasil;
+}
+
+/* ------------------------------------------------------------------
+   4. MENGHITUNG
+   ------------------------------------------------------------------ */
+let data = null;
+const pilih = { bulan: new Set(), kota: new Set() };
+const lolos = (b, d) => !pilih[d].size || pilih[d].has(b[d]);
+
+function hitung() {
+  const h = { penjualan: 0, laba: 0, order: 0, adaBulan: new Set(), adaKota: new Set() };
+  for (const d of ['bulan', 'kategori', 'provinsi', 'jasa']) h[d] = new Map();
+  const tambah = (peta, kunci, n) => peta.set(kunci, (peta.get(kunci) || 0) + n);
+  for (const b of data.baris) {
+    const okBulan = lolos(b, 'bulan'), okKota = lolos(b, 'kota');
+    if (okKota) h.adaBulan.add(b.bulan);
+    if (okBulan) h.adaKota.add(b.kota);
+    if (!okBulan || !okKota) continue;
+    h.penjualan += b.penjualan; h.laba += b.laba; h.order += b.order;
+    tambah(h.bulan, b.bulan, b.penjualan);
+    tambah(h.kategori, b.kategori, b.penjualan);
+    tambah(h.provinsi, b.provinsi, b.penjualan);
+    tambah(h.jasa, b.jasa, b[P.DASAR_JASA_PENGIRIMAN === 'order' ? 'order' : 'penjualan']);
+  }
+  return h;
+}
+
+/* ------------------------------------------------------------------
+   5. MENGGAMBAR CHART (SVG, tanpa library luar)
+   ------------------------------------------------------------------ */
+const NS = 'http://www.w3.org/2000/svg';
+const HURUF = '"Plus Jakarta Sans","Segoe UI",system-ui,-apple-system,Roboto,sans-serif';
+const PALET = [   // [warna irisan, warna teks di atasnya]
+  ['#ac5d0d', '#fff'], ['#028d7f', '#fff'], ['#e3ae1a', '#33231a'], ['#951a2a', '#fff'],
+  ['#f3988b', '#33231a'], ['#4789c3', '#fff'], ['#853f72', '#fff'], ['#8b9c41', '#fff']
+];
+const LAINNYA = ['#b9ab9b', '#33231a'];
+// Urutan pemakaian warna; sudah diuji agar irisan yang bersebelahan tetap terbedakan, termasuk oleh pembaca buta warna
+const URUTAN_WARNA = { provinsi: [0, 1, 2, 3, 4, 5, 6, 7], jasa: [1, 2, 3, 4, 6, 0, 5, 7] };
+
+const pena = document.createElement('canvas').getContext('2d');
+function lebarTeks(teks, ukuran, tebal) { pena.font = (tebal || 700) + ' ' + ukuran + 'px ' + HURUF; return pena.measureText(teks).width; }
+
+function S(induk, tag, atribut, teks) {
+  const e = document.createElementNS(NS, tag);
+  for (const a in atribut) e.setAttribute(a, atribut[a]);
+  if (teks != null) e.textContent = teks;
+  induk.appendChild(e);
+  return e;
+}
+function H(induk, tag, kelas, teks) {
+  const e = document.createElement(tag);
+  if (kelas) e.className = kelas;
+  if (teks != null) e.textContent = teks;
+  induk.appendChild(e);
+  return e;
+}
+
+// Rentang sumbu beserta angka bantunya yang bulat: 0, 10 M, 20 M, ...
+function tangga(nilai) {
+  const atas = Math.max(0, ...nilai), bawah = Math.min(0, ...nilai);
+  const kasar = (atas - bawah || 1) / 4, p = 10 ** Math.floor(Math.log10(kasar)), r = kasar / p;
+  const langkah = (r <= 1 ? 1 : r <= 2 ? 2 : r <= 2.5 ? 2.5 : r <= 5 ? 5 : 10) * p, titik = [];
+  for (let i = Math.ceil(bawah / langkah); i * langkah <= atas * 1.0001; i++) titik.push(i * langkah);
+  return { bawah, atas, rentang: atas - bawah || 1, titik };
+}
+
+// Batang dengan ujung data membulat dan pangkal siku; arah: 'tegak' atau 'datar'
+function bentukBatang(arah, dasar, ujung, sisi, tebal) {
+  const s = Math.sign(ujung - dasar) || 1, r = Math.min(4, Math.abs(ujung - dasar), tebal / 2) * s, q = Math.abs(r);
+  return arah === 'tegak'
+    ? `M${sisi} ${dasar}V${ujung - r}Q${sisi} ${ujung} ${sisi + q} ${ujung}H${sisi + tebal - q}Q${sisi + tebal} ${ujung} ${sisi + tebal} ${ujung - r}V${dasar}Z`
+    : `M${dasar} ${sisi}H${ujung - r}Q${ujung} ${sisi} ${ujung} ${sisi + q}V${sisi + tebal - q}Q${ujung} ${sisi + tebal} ${ujung - r} ${sisi + tebal}H${dasar}Z`;
+}
+
+function siapkanKanvas(wadah, judul, butir) {
+  wadah.textContent = '';
+  wadah.butir = butir;
+  const w = wadah.clientWidth, h = wadah.classList.contains('lingkar') && hp ? 204 : wadah.clientHeight;
+  const svg = S(wadah, 'svg', { width: w, height: h, viewBox: `0 0 ${w} ${h}`, role: 'img',
+    'aria-label': judul + '. ' + butir.map(b => b.nama + ' ' + b.lengkap + (b.bagian != null ? ' (' + persen(b.bagian) + ')' : '')).join('; ') });
+  return { w, h, svg };
+}
+
+function nihil(wadah) {
+  wadah.textContent = '';
+  wadah.butir = [];
+  wadah.lama = null;
+  H(wadah, 'div', 'nihil', 'Tidak ada penjualan untuk pilihan ini.');
+}
+
+function chartKolom(wadah, butir) {
+  if (!butir.some(b => b.nilai)) return nihil(wadah);
+  const { w, h, svg } = siapkanKanvas(wadah, 'Total Penjualan Setiap Bulan', butir);
+  const kiri = 54, atas = 36, bawah = h - 25, sk = tangga(butir.map(b => b.nilai));
+  const y = v => bawah - (bawah - atas) * (v - sk.bawah) / sk.rentang;
+
+  S(svg, 'text', { x: 0, y: 11, class: 'kecil' }, 'Total Penjualan (Rp)');
+  S(svg, 'text', { x: kiri - 10, y: h - 5, class: 'kecil', 'text-anchor': 'end' }, 'Bulan');
+  for (const t of sk.titik) {
+    S(svg, 'line', { x1: kiri, x2: w, y1: y(t), y2: y(t), stroke: t === 0 ? 'var(--sumbu)' : 'var(--kisi)' });
+    S(svg, 'text', { x: kiri - 10, y: y(t) + 4, class: 'kecil', 'text-anchor': 'end' }, ringkas(t, 2, true));
+  }
+
+  // Label mengecil otomatis jika bulannya banyak, jadi tidak pernah bertumpuk
+  const jalur = (w - kiri) / butir.length, tebal = Math.min(46, jalur * .6);
+  let ukuran = 13, desimal = 1;
+  const muat = () => butir.every(b => lebarTeks(ringkas(b.nilai, desimal), ukuran) <= jalur - 3);
+  while (!muat() && ukuran > 10) ukuran -= .5;
+  if (!muat()) { desimal = 0; while (!muat() && ukuran > 8) ukuran -= .5; }
+  let ukuranNama = 13;
+  while (ukuranNama > 8 && butir.some(b => lebarTeks(b.nama, ukuranNama, 600) > jalur - 5)) ukuranNama -= .5;
+
+  const lapis = S(svg, 'g');
+  butir.forEach((b, i) => {
+    const x = kiri + jalur * i;
+    S(svg, 'text', { x: x + jalur / 2, y: h - 5, 'text-anchor': 'middle', 'font-size': ukuranNama, 'font-weight': 600 }, b.nama);
+    S(svg, 'text', { x: x + jalur / 2, y: b.nilai < 0 ? y(b.nilai) + ukuran + 4 : y(b.nilai) - 7, class: 'label', 'text-anchor': 'middle', 'font-size': ukuran, 'data-l': i }, ringkas(b.nilai, desimal));
+    S(svg, 'rect', { x, y: atas - 18, width: jalur, height: h - atas + 18, fill: 'transparent', 'data-i': i });
+  });
+
+  const lama = wadah.lama || new Map(), baru = new Map(butir.map(b => [b.kunci, b.nilai / sk.rentang]));
+  wadah.lama = baru;
+  return k => {
+    lapis.textContent = '';
+    butir.forEach((b, i) => {
+      const dari = lama.get(b.kunci) || 0, v = (dari + (baru.get(b.kunci) - dari) * k) * sk.rentang;
+      if (v) S(lapis, 'path', { d: bentukBatang('tegak', y(0), y(v), kiri + jalur * (i + .5) - tebal / 2, tebal), fill: 'var(--jati)', 'data-i': i, 'data-tanda': 1 });
+    });
+  };
+}
+
+function chartBatang(wadah, butir) {
+  if (!butir.length) return nihil(wadah);
+  const { w, h, svg } = siapkanKanvas(wadah, 'Top 3 Kategori Produk Terlaris', butir);
+  const namaSumbu = 'Total Penjualan (Rp)';
+  const kiri = Math.ceil(lebarTeks(namaSumbu, 12, 500)) + 18;
+  const kanan = w - Math.ceil(Math.max(...butir.map(b => lebarTeks(ringkas(b.nilai, 1), 13)))) - 9;
+  const atas = 20, bawah = h - 25, sk = tangga(butir.map(b => b.nilai));
+  const x = v => kiri + (kanan - kiri) * (v - sk.bawah) / sk.rentang;
+
+  S(svg, 'text', { x: 0, y: 11, class: 'kecil' }, 'Kategori Produk');
+  S(svg, 'text', { x: 0, y: h - 5, class: 'kecil' }, namaSumbu);
+  const selang = sk.titik.length > 1 && x(sk.titik[1]) - x(sk.titik[0]) < 44 ? 2 : 1;
+  sk.titik.forEach((t, i) => {
+    S(svg, 'line', { x1: x(t), x2: x(t), y1: atas, y2: bawah, stroke: t === 0 ? 'var(--sumbu)' : 'var(--kisi)' });
+    if (i % selang === 0) S(svg, 'text', { x: x(t), y: h - 5, class: 'kecil', 'text-anchor': 'middle' }, ringkas(t, 2, true));
+  });
+
+  const lapis = S(svg, 'g'), jalur = (bawah - atas) / Math.max(butir.length, 3), tebal = Math.min(28, jalur * .6);
+  butir.forEach((b, i) => {
+    const tengah = atas + jalur * (i + .5);
+    const baris = bungkus(b.nama, kiri - 14, 13, 3);
+    baris.forEach((t, n) => S(svg, 'text', { x: 0, y: tengah + 4.5 + (n - (baris.length - 1) / 2) * 16, 'font-size': 13, 'font-weight': 600 }, t));
+    S(svg, 'text', { x: Math.max(x(b.nilai), x(0)) + 7, y: tengah + 4.5, class: 'label', 'font-size': 13, 'data-l': i }, ringkas(b.nilai, 1));
+    S(svg, 'rect', { x: 0, y: tengah - jalur / 2, width: w, height: jalur, fill: 'transparent', 'data-i': i });
+  });
+
+  const lama = wadah.lama || new Map(), baru = new Map(butir.map(b => [b.kunci, b.nilai / sk.rentang]));
+  wadah.lama = baru;
+  return k => {
+    lapis.textContent = '';
+    butir.forEach((b, i) => {
+      const dari = lama.get(b.kunci) || 0, v = (dari + (baru.get(b.kunci) - dari) * k) * sk.rentang;
+      if (v) S(lapis, 'path', { d: bentukBatang('datar', x(0), x(v), atas + jalur * (i + .5) - tebal / 2, tebal), fill: 'var(--jati)', 'data-i': i, 'data-tanda': 1 });
+    });
+  };
+}
+
+// Memecah nama panjang menjadi beberapa baris; kata hanya disingkat jika benar-benar tidak muat
+function bungkus(teks, lebar, ukuran, maks) {
+  const muat = t => lebarTeks(t, ukuran, 600) <= lebar, kata = teks.split(' '), baris = [];
+  while (kata.length) {
+    let t = kata.shift();
+    while (kata.length && (baris.length === maks - 1 || muat(t + ' ' + kata[0]))) t += ' ' + kata.shift();
+    if (!muat(t)) { while (!muat(t + '\u2026')) t = t.slice(0, -1); t += '\u2026'; }
+    baris.push(t);
+  }
+  return baris;
+}
+
+// Pie (lubang = 0) dan doughnut (lubang > 0)
+function chartLingkar(wadah, judul, butir, lubang) {
+  if (!butir.length) return nihil(wadah);
+  const { w, h, svg } = siapkanKanvas(wadah, judul, butir);
+  const R = Math.min(84, h / 2 - 18), r0 = R * lubang, cy = h / 2, cx = hp ? w / 2 : R + 52;
+  const titikDi = (a, r) => [cx + Math.sin(a) * r, cy - Math.cos(a) * r];
+
+  let sudut = 0;
+  for (const b of butir) { b.a0 = sudut; sudut += b.bagian * 2 * Math.PI; b.a1 = sudut; }
+  if (butir.length === 1) butir[0].a1 = 2 * Math.PI;
+
+  // Persentase ditulis di dalam irisan jika muat; jika tidak, di luar dengan garis penunjuk
+  const luar = [], UK = lubang ? 12 : 12.5, lapis = S(svg, 'g'), lapisLabel = S(svg, 'g', { 'pointer-events': 'none' });
+  butir.forEach((b, i) => {
+    const teks = persen(b.bagian), lt = lebarTeks(teks, UK) / 2 + 1, tt = 5.5, tengah = (b.a0 + b.a1) / 2;
+    const muatDi = ([a, r]) => {
+      const [x, y] = titikDi(a, r);
+      return [[-lt, -tt], [lt, -tt], [-lt, tt], [lt, tt]].every(([dx, dy]) => {
+        const jx = x + dx - cx, jy = y + dy - cy, jr = Math.hypot(jx, jy);
+        let a = Math.atan2(jx, -jy); if (a < 0) a += 2 * Math.PI;
+        return jr <= R - 2 && jr >= r0 + 1 && (butir.length === 1 || a >= b.a0 + .03 && a <= b.a1 - .03);
+      });
+    };
+    const calon = [];   // mulai dari tengah irisan, lalu geser sedikit sampai labelnya muat
+    if (!lubang && butir.length === 1) calon.push([tengah, 0]);
+    for (const geser of [0, .1, -.1, .2, -.2]) for (const f of lubang ? [.5, .46, .54] : [.62, .68, .74, .8])
+      calon.push([tengah + geser * (b.a1 - b.a0), r0 + f * (R - r0)]);
+    const cocok = calon.find(muatDi);
+    if (cocok) {
+      const [x, y] = titikDi(...cocok);
+      S(lapisLabel, 'text', { x, y: y + 4.5, 'text-anchor': 'middle', 'font-size': UK, class: 'label dalam', style: 'fill:' + b.warna[1], 'data-l': i }, teks);
+    } else { const [ex, ey] = titikDi(tengah, R + 13); luar.push({ i, teks, tengah, sisi: ex >= cx ? 1 : -1, y: ey }); }
+  });
+  for (const sisi of [1, -1]) {
+    const g = luar.filter(l => l.sisi === sisi).sort((a, b) => a.y - b.y), JARAK = 15;
+    let batas = 8;
+    for (const l of g) { l.y = Math.max(l.y, batas); batas = l.y + JARAK; }
+    batas = h - 8;
+    for (const l of g.reverse()) { l.y = Math.min(l.y, batas); batas = l.y - JARAK; }
+    for (const l of g) {
+      const x = cx + sisi * Math.max(8, Math.sqrt(Math.max(0, (R + 13) ** 2 - (l.y - cy) ** 2)));
+      const [px, py] = titikDi(l.tengah, R + 1);
+      S(lapisLabel, 'path', { d: `M${px} ${py}L${x + sisi * 2} ${l.y}`, stroke: 'var(--sumbu)', fill: 'none', 'data-l': l.i });
+      S(lapisLabel, 'text', { x: x + sisi * 5, y: l.y + 4.5, 'text-anchor': sisi > 0 ? 'start' : 'end', 'font-size': UK, class: 'label', 'data-l': l.i }, l.teks);
+    }
+  }
+
+  // Tengah doughnut menyebut jasa pengiriman teratas
+  if (lubang) {
+    const u = butir.find(b => !b.rincian) || butir[0];
+    let uk = 15.5, baris;
+    do { uk -= .5; baris = bungkus(u.nama, r0 * 1.62, uk, 2); } while (uk > 11 && baris.some(t => t.endsWith('\u2026')));
+    if (baris.some(t => t.endsWith('\u2026'))) { baris = [persen(u.bagian)]; uk = 15; }   // nama terlalu panjang untuk lubang tengah
+    baris.forEach((t, n) => S(lapisLabel, 'text', { x: cx, y: cy - 1 + (n - (baris.length - 1) / 2) * 16 - (baris.length > 1 ? 3 : 0), 'text-anchor': 'middle', 'font-size': uk, 'font-weight': 700 }, t));
+    S(lapisLabel, 'text', { x: cx, y: cy + (baris.length > 1 ? 24 : 16), 'text-anchor': 'middle', class: 'kecil', style: 'font-size:11.5px' }, 'terbanyak');
+  }
+
+  const legenda = H(wadah, 'ul', 'legenda');
+  butir.forEach((b, i) => {
+    const li = H(legenda, 'li');
+    li.dataset.i = i;
+    H(li, 'i').style.background = b.warna[0];
+    H(li, 'span', '', b.nama);
+    H(li, 'b', '', persen(b.bagian));
+  });
+  if (!hp) {
+    const x = cx + R + (luar.some(l => l.sisi > 0) ? 58 : 26), sisa = w - x - 71;
+    legenda.style.left = x + 'px';
+    legenda.style.setProperty('--lebarNama', Math.min(sisa, Math.ceil(Math.max(...butir.map(b => lebarTeks(b.nama, 13, 500)))) + 8) + 'px');
+    for (let f = 13; f > 10 && [...legenda.children].reduce((t, l) => t + l.offsetHeight, 0) > h; f -= .5) legenda.style.fontSize = f - .5 + 'px';
+  }
+
+  const lama = wadah.lama || new Map(), baru = new Map(butir.map(b => [b.kunci, [b.a0, b.a1]]));
+  wadah.lama = baru;
+  return k => {
+    lapis.textContent = '';
+    butir.forEach((b, i) => {
+      const m = (b.a0 + b.a1) / 2, dari = lama.get(b.kunci) || [m, m];
+      const a0 = dari[0] + (b.a0 - dari[0]) * k, a1 = dari[1] + (b.a1 - dari[1]) * k;
+      if (a1 - a0 < 1e-4) return;
+      let d;
+      if (a1 - a0 > 2 * Math.PI - 1e-4) {
+        const bulatan = r => `M${cx} ${cy - r}A${r} ${r} 0 1 1 ${cx} ${cy + r}A${r} ${r} 0 1 1 ${cx} ${cy - r}Z`;
+        d = bulatan(R) + (r0 ? bulatan(r0) : '');
+      } else {
+        const besar = a1 - a0 > Math.PI ? 1 : 0;
+        d = `M${titikDi(a0, R)}A${R} ${R} 0 ${besar} 1 ${titikDi(a1, R)}L${titikDi(a1, r0)}` + (r0 ? `A${r0} ${r0} 0 ${besar} 0 ${titikDi(a0, r0)}Z` : 'Z');
+      }
+      S(lapis, 'path', { d, fill: b.warna[0], 'fill-rule': 'evenodd', stroke: 'var(--panel)', 'stroke-width': butir.length > 1 ? 2 : 0, 'stroke-linejoin': 'round', 'data-i': i, 'data-tanda': 1 });
+    });
+  };
+}
+
+// Paling banyak 8 irisan: 7 terbesar ditambah "Lainnya" (rinciannya muncul saat disorot)
+const MAKS_IRISAN = 8, warnaTetap = { provinsi: new Map(), jasa: new Map() };
+
+function aturWarna(d, ukuran) {
+  // Warna menempel pada nama, bukan peringkat, jadi tidak berganti saat slicer diklik
+  const total = new Map();
+  for (const b of data.baris) total.set(b[d], (total.get(b[d]) || 0) + b[ukuran]);
+  const tetap = warnaTetap[d];
+  for (const n of [...tetap.keys()]) if (!total.has(n)) tetap.delete(n);
+  const bebas = URUTAN_WARNA[d].filter(i => ![...tetap.values()].includes(i));
+  for (const [n] of [...total].sort((a, b) => b[1] - a[1])) if (bebas.length && !tetap.has(n)) tetap.set(n, bebas.shift());
+}
+
+function irisan(d, peta, satuan, format) {
+  const urut = [...peta].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  const total = urut.reduce((t, [, v]) => t + v, 0);
+  const n = urut.length > MAKS_IRISAN ? MAKS_IRISAN - 1 : urut.length;
+  const tetap = warnaTetap[d], tampil = urut.slice(0, n), sisa = urut.slice(n);
+  const terpakai = tampil.map(([k]) => tetap.get(k));
+  const bebas = URUTAN_WARNA[d].filter(i => !terpakai.includes(i));
+  const butir = tampil.map(([k, v]) => ({ kunci: k, nama: data.nama[d].get(k), nilai: v / 100, lengkap: format(v / 100), bagian: v / total,
+    warna: PALET[tetap.has(k) ? tetap.get(k) : bebas.shift()] }));
+  if (sisa.length) {
+    const v = sisa.reduce((t, s) => t + s[1], 0);
+    butir.push({ kunci: '\u0000lainnya', nama: `Lainnya (${sisa.length} ${satuan})`, nilai: v / 100, lengkap: format(v / 100), bagian: v / total, warna: LAINNYA,
+      rincian: sisa.map(([k, s]) => data.nama[d].get(k) + ' ' + persen(s / total)) });
+  }
+  return butir;
+}
+
+/* ------------------------------------------------------------------
+   6. MENAMPILKAN SEMUANYA
+   ------------------------------------------------------------------ */
+let hp = false, skala = 1, gerak = 0, selesai = 0;
+
+function tampilkan(denganGerak) {
+  if (!data) return;
+  const h = hitung();
+
+  $('nilaiPenjualan').textContent = rupiah(h.penjualan / 100);
+  $('nilaiLaba').textContent = rupiah(h.laba / 100);
+  $('nilaiOrder').textContent = bulat(h.order / 100);
+  paskanAngka();
+
+  const bulanTampil = [...data.nama.bulan].filter(([k]) => !pilih.bulan.size || pilih.bulan.has(k));
+  const jual = h.penjualan || 1;
+  const butir = ([k, nama], peta) => { const v = peta.get(k) || 0; return { kunci: k, nama, nilai: v / 100, lengkap: rupiah(v / 100), bagian: v / jual }; };
+  const top3 = [...h.kategori].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const perOrder = P.DASAR_JASA_PENGIRIMAN === 'order';
+
+  const gambar = [
+    chartKolom($('gBulan'), bulanTampil.map(b => butir(b, h.bulan))),
+    chartBatang($('gKategori'), top3.map(([k]) => butir([k, data.nama.kategori.get(k)], h.kategori))),
+    chartLingkar($('gProvinsi'), 'Penjualan Sesuai Provinsi Pelanggan', irisan('provinsi', h.provinsi, 'provinsi', rupiah), 0),
+    chartLingkar($('gJasa'), 'Jasa Pengiriman Paling Banyak Dipilih Pelanggan', irisan('jasa', h.jasa, 'jasa', perOrder ? n => bulat(n) + ' order' : rupiah), .45)
+  ].filter(Boolean);
+
+  cancelAnimationFrame(gerak); clearTimeout(selesai);
+  const akhir = () => { cancelAnimationFrame(gerak); gambar.forEach(g => g(1)); };
+  if (!denganGerak || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) akhir();
+  else {
+    const mulai = performance.now();
+    (function bingkai() {
+      const k = Math.min(1, (performance.now() - mulai) / 300);
+      gambar.forEach(g => g(1 - (1 - k) ** 3));
+      if (k < 1) gerak = requestAnimationFrame(bingkai);
+    })();
+    selesai = setTimeout(akhir, 450);
+  }
+
+  // Slicer: pilihan aktif ditandai, pilihan tanpa data diredupkan
+  for (const t of $('lemari').children) {
+    t.setAttribute('aria-pressed', pilih.bulan.has(t.dataset.k));
+    t.classList.toggle('sepi', !h.adaBulan.has(t.dataset.k));
+  }
+  for (const i of $('daftarKota').querySelectorAll('input')) {
+    i.checked = pilih.kota.has(i.value);
+    i.parentNode.classList.toggle('dipilih', i.checked);
+    i.parentNode.classList.toggle('sepi', !h.adaKota.has(i.value));
+  }
+  $('semuaBulan').disabled = !pilih.bulan.size;
+  $('semuaKota').disabled = !pilih.kota.size;
+
+  // Kalimat di bawah judul; memakai jumlah jika daftar namanya terlalu panjang
+  const gabung = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' dan ' + a[a.length - 1];
+  const bulan = bulanTampil.map(b => b[1]), kota = [...data.nama.kota].filter(([k]) => pilih.kota.has(k)).map(k => k[1]), c = $('cakupan');
+  const tulis = jumlah => { c.textContent = 'Menampilkan ' + (!pilih.bulan.size ? 'semua bulan' : jumlah ? bulan.length + ' bulan' : gabung(bulan)) +
+    ' di ' + (!kota.length ? 'semua kota/kab' : jumlah || kota.length > 3 ? kota.length + ' kota/kab' : gabung(kota)); };
+  tulis(false);
+  if (c.scrollWidth > c.clientWidth) tulis(true);
+  $('tip').style.visibility = 'hidden';
+}
+
+// Ukuran huruf ketiga scorecard disamakan dan dikecilkan sampai semua digit terlihat
+function paskanAngka() {
+  const n = document.querySelectorAll('.nilai');
+  for (let f = 32; f >= 12; f--) {
+    n.forEach(e => { e.style.fontSize = f + 'px'; });
+    if ([...n].every(e => e.scrollWidth <= e.clientWidth)) break;
+  }
+}
+
+function susunSlicer() {
+  const lemari = $('lemari'), daftar = $('daftarKota');
+  lemari.textContent = '';
+  const banyak = data.nama.bulan.size > 8;
+  lemari.classList.toggle('banyak', banyak);
+  for (const [k, nama] of data.nama.bulan) {
+    const t = H(lemari, 'button', 'laci', nama);
+    t.type = 'button'; t.dataset.k = k;
+    t.style.fontSize = Math.min(14, 14 * (banyak ? 44 : 72) / lebarTeks(nama, 14, 600)) + 'px';
+  }
+  daftar.textContent = '';
+  for (const [k, nama] of data.nama.kota) {
+    const label = H(H(daftar, 'li'), 'label'), i = H(label, 'input');
+    i.type = 'checkbox'; i.value = k;
+    H(label, 'span', '', nama);
+  }
+  saringKota();
+}
+
+function saringKota() {
+  const cari = rapi($('cariKota').value).toLowerCase(), daftar = $('daftarKota');
+  let ada = 0;
+  daftar.querySelectorAll('.kosong').forEach(e => e.remove());
+  for (const li of daftar.children) { li.hidden = !li.textContent.toLowerCase().includes(cari); if (!li.hidden) ada++; }
+  if (!ada) H(daftar, 'li', 'kosong', 'Tidak ada kota/kab dengan nama itu.');
+}
+
+function alihkan(d, k) { pilih[d].has(k) ? pilih[d].delete(k) : pilih[d].add(k); tampilkan(true); }
+$('lemari').addEventListener('click', e => { const t = e.target.closest('.laci'); if (t) alihkan('bulan', t.dataset.k); });
+$('daftarKota').addEventListener('change', e => alihkan('kota', e.target.value));
+$('cariKota').addEventListener('input', saringKota);
+$('semuaBulan').addEventListener('click', () => { pilih.bulan.clear(); tampilkan(true); });
+$('semuaKota').addEventListener('click', () => { pilih.kota.clear(); $('cariKota').value = ''; saringKota(); tampilkan(true); });
+
+/* Keterangan saat chart disorot atau disentuh */
+const tip = $('tip');
+function sorot(e) {
+  const tanda = e.target.closest && e.target.closest('[data-i]'), wadah = tanda && tanda.closest('.isi');
+  document.querySelectorAll('.isi .redup').forEach(x => x.classList.remove('redup'));
+  if (!wadah || !wadah.butir[tanda.dataset.i]) { tip.style.visibility = 'hidden'; return; }
+  const b = wadah.butir[tanda.dataset.i];
+  wadah.querySelectorAll('[data-tanda], [data-l], .legenda li').forEach(x => x.classList.toggle('redup', (x.dataset.l || x.dataset.i) !== tanda.dataset.i));
+  tip.textContent = '';
+  H(tip, 'b', '', b.lengkap);
+  H(tip, 'div', '', b.nama);
+  H(tip, 'div', '', persen(b.bagian) + ' dari ' + (wadah.id === 'gJasa' && P.DASAR_JASA_PENGIRIMAN === 'order' ? 'Jumlah Order' : 'Total Penjualan'));
+  (b.rincian || []).slice(0, 8).forEach(t => H(tip, 'div', '', t));
+  if ((b.rincian || []).length > 8) H(tip, 'div', '', 'dan ' + (b.rincian.length - 8) + ' lainnya');
+  const p = $('panggung'), k = p.getBoundingClientRect();
+  const x = (e.clientX - k.left) / skala, y = (e.clientY - k.top) / skala;
+  tip.style.left = Math.max(6, Math.min(x + 14, p.offsetWidth - tip.offsetWidth - 6)) + 'px';
+  tip.style.top = Math.max(6, y - tip.offsetHeight - 12 < 6 ? Math.min(y + 18, p.offsetHeight - tip.offsetHeight - 6) : y - tip.offsetHeight - 12) + 'px';
+  tip.style.visibility = 'visible';
+}
+$('grafik').addEventListener('pointermove', sorot);
+$('grafik').addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') sorot({ target: document.body }); });
+document.addEventListener('pointerdown', sorot);   // di HP: ketuk chart untuk melihat, ketuk di luar untuk menutup
+
+/* Menyesuaikan ukuran embed */
+function sesuaikan() {
+  const w = window.innerWidth, t = window.innerHeight, sebelum = hp;
+  hp = w < 640 && screen.width < 640;   // di komputer selalu 16:9, walaupun kotak embed-nya kecil
+  document.documentElement.classList.toggle('hp', hp);
+  skala = hp ? 1 : Math.min(w / 1280, t / 720);
+  $('panggung').style.transform = hp ? '' : `translate(${(w - 1280 * skala) / 2}px, ${(t - 720 * skala) / 2}px) scale(${skala})`;
+  if (hp || sebelum !== hp) tampilkan();
+}
+window.addEventListener('resize', sesuaikan);
+
+/* ------------------------------------------------------------------
+   7. MENGHUBUNGKAN KE GOOGLE SHEET
+   ------------------------------------------------------------------ */
+const TIDAK_TERBUKA = () => new Masalah('Google Sheet belum bisa dibuka',
+  'Pastikan sheet masih dipublikasikan ke web dan link di SHEET_URL benar. Dashboard akan terus mencoba lagi secara otomatis.');
+
+// Mengubah link publikasi (pub, pubhtml, atau kode iframe-nya) menjadi alamat CSV
+function alamatCSV(link) {
+  const url = (String(link).match(/https?:\/\/[^\s"'<>]+/) || [''])[0].replace(/&amp;/g, '&');
+  const segar = '_=' + Date.now();   // supaya browser tidak memakai salinan lama
+  if (!url) throw new Masalah('Link belum benar', 'Periksa kembali isi SHEET_URL di bagian PENGATURAN.');
+  if (!url.startsWith('https://docs.google.com/')) return url + (url.includes('?') ? '&' : '?') + segar;
+  const id = url.match(/\/d\/e\/([\w-]+)/), gid = url.match(/[?&#]gid=(\d+)/);
+  if (!id) throw new Masalah('Ini bukan link publikasi',
+    'Di Google Sheet, buka File, Bagikan, Publikasikan ke web. Pilih tab data dan format CSV, lalu salin link yang muncul ke SHEET_URL.');
+  return `https://docs.google.com/spreadsheets/d/e/${id[1]}/pub?${gid ? `gid=${gid[1]}&single=true&` : ''}output=csv&${segar}`;
+}
+
+let csvTerakhir = null, jamTerakhir = '', sibuk = false;
+
+function pakai(teks) {
+  if (teks === csvTerakhir) return;
+  const baru = olah(teks);
+  const daftar = n => [...n.bulan.keys(), '|', ...n.kota.keys()].join('\n');
+  const slicerBerubah = !data || daftar(data.nama) !== daftar(baru.nama);
+  data = baru; csvTerakhir = teks;
+  for (const d of ['bulan', 'kota']) for (const k of pilih[d]) if (!data.nama[d].has(k)) pilih[d].delete(k);
+  aturWarna('provinsi', 'penjualan');
+  aturWarna('jasa', P.DASAR_JASA_PENGIRIMAN === 'order' ? 'order' : 'penjualan');
+  tulisPesan();   // tutup pesan dulu agar ukuran chart bisa dibaca
+  if (slicerBerubah) susunSlicer();
+  tampilkan();
+}
+
+function tulisStatus(kelas, tebal, isi) {
+  const s = $('status');
+  s.className = kelas; s.textContent = '';
+  if (kelas !== 'contoh') H(s, 'span', 'titik');
+  if (tebal) H(s, 'b', '', tebal + ' ');
+  s.appendChild(document.createTextNode(isi));
+  if (data && data.dicek.length) {
+    const c = H(s, 'span', '', data.dicek.length + ' sel angka perlu dicek (' + data.dicek[0] + ')');
+    c.id = 'catatan'; c.title = data.dicek.slice(0, 30).join('\n');
+  }
+}
+
+function tulisPesan(judul, isi) {
+  $('pesan').hidden = !judul;
+  $('panggung').classList.toggle('berpesan', !!judul);
+  if (judul) { $('pesan').querySelector('h2').textContent = judul; $('pesan').querySelector('p').textContent = isi; }
+}
+
+async function muat() {
+  if (sibuk) return;
+  sibuk = true;
+  let tunggu = Math.max(15, P.PERBARUI_TIAP_DETIK || 60);
+  try {
+    const batas = window.AbortController ? new AbortController() : null;
+    const jam = batas && setTimeout(() => batas.abort(), 30000);
+    const jawaban = await fetch(alamatCSV(P.SHEET_URL), { cache: 'no-store', signal: batas ? batas.signal : undefined });
+    if (!jawaban.ok) throw TIDAK_TERBUKA();
+    const teks = await jawaban.text();
+    clearTimeout(jam);
+    pakai(teks);
+    jamTerakhir = String(new Date().getHours()).padStart(2, '0') + '.' + String(new Date().getMinutes()).padStart(2, '0');
+    tulisStatus('', '', 'Tersinkron dengan Google Sheet pukul ' + jamTerakhir);
+    $('status').title = 'Google menerbitkan ulang perubahan di sheet dalam beberapa menit, jadi data baru bisa muncul sedikit terlambat.';
+  } catch (e) {
+    const m = e instanceof Masalah ? e : TIDAK_TERBUKA();
+    console.warn('[Dashboard]', e);
+    if (data) tulisStatus('gagal', m.message + '.', 'Menampilkan data pukul ' + jamTerakhir);
+    else { tulisPesan(m.message, m.isi); tulisStatus('gagal', '', 'Belum terhubung'); tunggu = 15; }
+  }
+  sibuk = false;
+  clearTimeout(window.jadwalDashboard);
+  window.jadwalDashboard = setTimeout(() => document.hidden ? 0 : muat(), tunggu * 1000);
+}
+
+/* ------------------------------------------------------------------
+   8. DATA CONTOH: hanya dipakai selama SHEET_URL masih kosong
+   ------------------------------------------------------------------ */
+function contohCSV() {
+  let benih = 20261;
+  const acak = () => { benih = (benih * 16807) % 2147483647; return benih / 2147483647; };
+  const kota = { 'Kota Bandung': ['Jawa Barat', 9], 'Kota Bekasi': ['Jawa Barat', 8], 'Kab. Bogor': ['Jawa Barat', 6], 'Jakarta Selatan': ['DKI Jakarta', 11], 'Jakarta Barat': ['DKI Jakarta', 8],
+    'Kota Surabaya': ['Jawa Timur', 9], 'Kota Malang': ['Jawa Timur', 4], 'Kota Semarang': ['Jawa Tengah', 6], 'Kab. Jepara': ['Jawa Tengah', 3], 'Kota Tangerang': ['Banten', 7], 'Kab. Sleman': ['DI Yogyakarta', 4],
+    'Kota Denpasar': ['Bali', 3], 'Kota Medan': ['Sumatera Utara', 2] };
+  const kategori = { 'Sofa': 10, 'Tempat Tidur': 8, 'Lemari Pakaian': 7, 'Meja Makan': 6, 'Kursi Kerja': 4, 'Rak Buku': 2 };
+  const musim = [.9, .82, 1.06, 1.18, .97, 1.1], kurir = ['Kurir A', 'Kurir A', 'Kurir A', 'Kurir B', 'Kurir B', 'Kurir C', 'Kurir C', 'Kurir D', 'Kurir E'];
+  const koma = n => '"Rp ' + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '"';
+  const K = P.KOLOM, baris = [[K.bulan, K.kategori, K.provinsi, K.kota, K.jasa, K.penjualan, K.laba, K.order].map(t => '"' + t + '"').join(',')];
+  BULAN.slice(0, 6).forEach((b, i) => {
+    for (const c in kota) for (const g in kategori) {
+      const jual = Math.round(kota[c][1] * kategori[g] * musim[i] * (.6 + acak() * .8) * 9150) * 1000;
+      baris.push([b, g, kota[c][0], c, kurir[Math.floor(acak() * kurir.length)], koma(jual), koma(Math.round(jual * (.2 + acak() * .12) / 1000) * 1000), Math.max(1, Math.round(jual / 4200000))].join(','));
+    }
+  });
+  return baris.join('\n');
+}
+
+/* ------------------------------------------------------------------
+   9. MULAI
+   ------------------------------------------------------------------ */
+sesuaikan();
+if (P.SHEET_URL.trim()) {
+  tulisPesan('Memuat data', 'Mengambil data dari Google Sheet\u2026');
+  muat();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) muat(); });
+} else {
+  pakai(contohCSV());
+  tulisStatus('contoh', 'Ini data contoh.', 'Isi SHEET_URL di bagian PENGATURAN agar data Anda tampil.');
+}
+if (document.fonts && document.fonts.ready) {   // ukur ulang setelah font selesai dimuat
+  document.fonts.ready.then(() => tampilkan());
+  if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => tampilkan());
+}
+})();
+</script>
+</body>
+</html>
